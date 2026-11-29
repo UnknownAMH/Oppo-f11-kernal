@@ -3,6 +3,7 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/kthread.h>
+#include <linux/freezer.h>
 #include <linux/delay.h>
 #include <linux/mm.h>
 #include <linux/page-flags.h>

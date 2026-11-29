@@ -789,8 +789,10 @@ out:
 
 	/* parse cpu time of each frame to ged_kpi */
 	iter->cpu_time = cpu_time_ns;
+#ifdef CONFIG_MTK_GPU_SUPPORT
 	ged_kpi_set_target_FPS_margin(iter->bufid,
 		iter->target_fps, iter->target_fps_margin, iter->cpu_time);
+#endif
 
 	fpsgo_systrace_c_fstb_man(pid, iter->bufid, (int)cpu_time_ns, "t_cpu");
 	fpsgo_systrace_c_fstb(pid, iter->bufid, (int)max_current_cap,

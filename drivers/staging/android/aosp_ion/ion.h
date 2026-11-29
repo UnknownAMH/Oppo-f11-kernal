@@ -22,7 +22,7 @@
 #ifdef CONFIG_MTK_ION
 #include "../uapi/mtk_ion/ion.h"
 #else
-#include "../uapi/aosp_ion/ion.h"
+#include "../uapi/ion.h"
 #endif
 /**
  * struct ion_platform_heap - defines a heap in the given platform

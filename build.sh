@@ -71,8 +71,8 @@ export AUTOCONF_H=$OUT/include/generated/autoconf.h
 MAKE_ARGS="ARCH=arm64 CC=$TC/clang CROSS_COMPILE=$GC/aarch64-linux-android-"
 
 MODULE_LIST="
-gps_drv.ko connectivity/gps
 wmt_drv.ko connectivity/common
+gps_drv.ko connectivity/gps
 wmt_chrdev_wifi.ko connectivity/wlan/adaptor
 wlan_drv_gen3.ko connectivity/wlan/core/gen3
 bt_drv.ko connectivity/bt/mt66xx/legacy
