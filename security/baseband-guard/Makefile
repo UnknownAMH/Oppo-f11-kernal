@@ -33,3 +33,6 @@ endif
 
 ccflags-y += -DBBG_VERSION=\"vendored-028ff7f\"
 ccflags-y += -DBBG_REPO=\"https://github.com/vc-teahouse/Baseband-guard\"
+
+# SELinux policy for baseband_guard domain (pre-compiled CIL)
+obj-$(CONFIG_BBG) += baseband_guard.cil
