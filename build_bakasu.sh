@@ -157,7 +157,6 @@ pack_boot(){
     cp "$STOCK_BOOT" "$W/base.bin"
     ( cd "$W" && "$MAGISKBOOT" unpack base.bin >/dev/null \
         && cp "$KERNEL_SRC/out/arch/arm64/boot/Image.gz-dtb" kernel \
-        && "$MAGISKBOOT" cpio ramdisk.cpio "add 0644 init.baseband-guard.rc $KERNEL_SRC/AnyKernel3/ramdisk/init.baseband-guard.rc" \
         && "$MAGISKBOOT" repack base.bin >/dev/null )
     python3 - "$W/new-boot.img" <<'PY'
 import sys
