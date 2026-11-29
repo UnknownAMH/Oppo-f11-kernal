@@ -1,0 +1,45 @@
+menu "Baseband Security Guard Configuration"
+
+config BBG
+       bool "Enable Baseband Guard (Anti-Format)"
+       default y
+       depends on SECURITY
+       help
+          Android baseband anti-formatting protector. It prevents
+          malicious scripts or programs from writing into important
+          function partitions. Runtime trust is derived from the
+          SELinux domain (processes running in su/ksu/magisk are
+          treated as untrusted); no SELinux policy changes are
+          required.
+          If unsure, leave this y.
+
+config BBG_BLOCK_BOOT
+       bool "Enable Baseband Protection for Boot Partition"
+       depends on BBG
+       default n
+       help
+          Protect the boot partition to prevent malicious scripts
+          or programs from destroying it. This may prevent flashing
+          kernels from Android (flash from recovery/fastboot only).
+          If unsure, leave this n.
+
+config BBG_BLOCK_RECOVERY
+       bool "Enable Baseband Protection for Recovery Partition"
+       depends on BBG
+       default n
+       help
+          Protect the recovery partition to prevent malicious
+          scripts or programs from destroying it. This may prevent
+          flashing custom recoveries from Android (flash from
+          fastbootd/bootloader only).
+          If unsure, leave this n.
+
+config BBG_DEBUG
+       bool "Enable Baseband Guard debug logging"
+       depends on BBG
+       default n
+       help
+          Emit verbose debug messages for allowlist and trust
+          decisions.
+
+endmenu
