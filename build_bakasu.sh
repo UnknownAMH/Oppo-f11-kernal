@@ -21,8 +21,25 @@
 # =============================================================================
 set -euo pipefail
 
-KERNEL_SRC=/home/unknown/android_kernel_oppo_mt6771_stock
-MODULES_SRC=/home/unknown/android_kernel_modules_oppo_mt6771-oppo-mt6771_r_11/source/vendor/mediatek/kernel_modules
+KERNEL_SRC=/home/unknown/Oppo-Kernel/Oppo-f11-kernal/
+MODULES_SRC=/home/unknown/Oppo-Kernel/android_kernel_modules_oppo_mt6771/source/vendor/mediatek/kernel_modules/
+
+# --- single-build guard -------------------------------------------------------
+# Two builds sharing the same out/ tree clobber each other's .tmp_*.o / .tmp_*.ver
+# files. That produces bogus errors like:
+#   objdump: '..../.tmp_DW9714AF.o': No such file
+#   ld: cannot open linker script file ..../.tmp_ion.ver: No such file
+#   ar: ....mali_kbase_context_jm.o: No such file
+# These are NOT code errors -- they mean another build was running at the same
+# time. Refuse to start if a build already holds the lock (shared with build.sh).
+LOCKFILE=/tmp/oppo6771-kernel-build.lock
+exec 9>"$LOCKFILE"
+if ! flock -n 9; then
+    echo "!! another kernel build is already running (lock: $LOCKFILE)"
+    echo "   concurrent builds share out/ and corrupt each other."
+    echo "   wait for the other build to finish, then retry."
+    exit 1
+fi
 RESULT=/home/unknown/Desktop/KernelBuild/results
 MOD_OUT=/home/unknown/Desktop/KernelBuild/modules
 STOCK_BOOT="/home/unknown/oppo/Oppo f11 recovery Backup/boot.bin"
@@ -37,12 +54,14 @@ export TARGET_BUILD_VARIANT=user
 MAKE_ARGS="ARCH=arm64 CC=$TC/clang CROSS_COMPILE=$GC/aarch64-linux-android-"
 
 # ko  <->  dir relative to MODULES_SRC   (gps/fmradio live under connectivity/)
+# ORDER MATTERS: wmt_drv MUST be first (exports mtk_wcn_wmt_func_on/off etc.)
+# gps_drv, wmt_chrdev_wifi, wlan_drv_gen3, bt_drv all depend on it.
 MODULE_LIST="
 wmt_drv.ko connectivity/common
+gps_drv.ko connectivity/gps
 wmt_chrdev_wifi.ko connectivity/wlan/adaptor
 wlan_drv_gen3.ko connectivity/wlan/core/gen3
 bt_drv.ko connectivity/bt/mt66xx/legacy
-gps_drv.ko connectivity/gps
 fmradio_drv.ko connectivity/fmradio
 "
 
@@ -55,9 +74,14 @@ check_toolchain(){
 }
 
 kernel_build(){
-    stage "kernel: defconfig + build"
+    stage "kernel: defconfig + disable module signature verification"
     cd "$KERNEL_SRC"
     export AUTOCONF_H=$KERNEL_SRC/out/include/generated/autoconf.h
+
+    # BakaSU main may lack CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER in its Kconfig;
+    # kconfig drops unknown symbols silently -> the 10th SUSFS feature would be
+    # compiled out without any error. Insert the option (idempotent) first.
+    ./patch_bakasu_kconfig.sh
 
     make O=out $MAKE_ARGS oppo6771_defconfig
     # module signature verification OFF (unsigned modules load freely)
@@ -71,6 +95,12 @@ kernel_build(){
     stage "kernel: config sanity check"
     grep -E 'CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KSU_SUSFS_(SUS_PATH|SUS_MOUNT|SUS_KSTAT|SPOOF_UNAME|ENABLE_LOG|HIDE_KSU_SUSFS_SYMBOLS|SPOOF_CMDLINE_OR_BOOTCONFIG|OPEN_REDIRECT|SUS_MAP)=y$|CONFIG_REKERNEL=|CONFIG_NOMOUNT=' out/.config \
         || { echo "!! KSU/SUSFS configs missing - tree not patched?"; exit 1; }
+    grep -q '^CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y' out/.config || {
+        echo "!! CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER was dropped from out/.config"
+        echo "   BakaSU Kconfig is missing the option or CONFIG_KSU_SUSFS != y"
+        exit 1
+    }
+    echo "[+] SUSFS priority UID filter (10th feature) enabled in out/.config"
 
     make -j"$JOBS" O=out $MAKE_ARGS 2>&1 | tee error.log
     grep -qE '^  (LD|OBJCOPY|GZIP|CAT)' error.log || true
@@ -91,12 +121,25 @@ modules_build(){
     cd "$KERNEL_SRC"
     export AUTOCONF_H=$KERNEL_SRC/out/include/generated/autoconf.h
     mkdir -p "$MOD_OUT"
+
+    # Chain Module.symvers: 4.14 modpost only reads ONE extra symvers file (-e stores single entry).
+    # Merge each module's exports into EXTRA_SYMS so dependent modules see them.
+    EXTRA_SYMS=/tmp/vendor-extra.symvers
+    : > "$EXTRA_SYMS"
+
     echo "$MODULE_LIST" | while read -r ko dir; do
         [ -z "$ko" ] && continue
-        echo "--- $ko ($dir)"
-        make O=out $MAKE_ARGS M="$MODULES_SRC/$dir" modules || { echo "!! FAILED: $ko"; exit 1; }
+        echo "--- $ko ($dir) (extra symbols: $(wc -l < "$EXTRA_SYMS"))"
+        EXTRA_ARG=""
+        if [ -n "$EXTRA_SYMS" ]; then EXTRA_ARG="KBUILD_EXTRA_SYMBOLS=$EXTRA_SYMS"; fi
+        # KBUILD_MODPOST_WARN=1: MTK modules reference each other's symbols at load time
+        make O=out $MAKE_ARGS $EXTRA_ARG KBUILD_MODPOST_WARN=1 M="$MODULES_SRC/$dir" modules || { echo "!! FAILED: $ko"; exit 1; }
+        if [ -f "$MODULES_SRC/$dir/Module.symvers" ]; then
+            cat "$MODULES_SRC/$dir/Module.symvers" >> "$EXTRA_SYMS"
+        fi
         "$TC/llvm-objcopy" --strip-debug "$MODULES_SRC/$dir/$ko" "$MOD_OUT/$ko"
     done
+
     local rel; rel=$(cat out/include/config/kernel.release)
     echo "$MODULE_LIST" | while read -r ko _; do
         [ -z "$ko" ] && continue

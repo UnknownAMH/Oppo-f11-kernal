@@ -32,6 +32,17 @@ RESULT=$KROOT/results
 MOD_OUT=$KROOT/modules
 AK3_DIR=$KROOT/AnyKernel3
 
+# ---- single-build guard ------------------------------------------------------
+# Concurrent builds share out/ and clobber each other's .tmp_*.o files, causing
+# bogus "No such file or directory" failures. Lock is shared with build_bakasu.sh.
+LOCKFILE=/tmp/oppo6771-kernel-build.lock
+exec 9>"$LOCKFILE"
+if ! flock -n 9; then
+    echo "!! another kernel build is already running (lock: $LOCKFILE)"
+    echo "   concurrent builds share out/ and corrupt each other; wait, then retry."
+    exit 1
+fi
+
 # ---- toolchain detection -----------------------------------------------------
 find_tc() {
     for base in "$KROOT/toolchain" "$KROOT/../toolchain" ; do
