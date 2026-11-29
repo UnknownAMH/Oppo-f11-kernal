@@ -9,7 +9,7 @@ ccflags-y += -I$(objtree)/security/selinux
 $(obj)/baseband_guard.o: $(objtree)/security/selinux/flask.h
 # Also ensure selinux is built first
 $(objtree)/security/selinux/flask.h:
-	$(Q)$(MAKE) -C $(srctree) O=$(objtree) security/selinux/
+	$(Q)$(MAKE) -C $(srctree) O=$(abspath $(objtree)) security/selinux/
 
 obj-$(CONFIG_BBG) += bbg.o
 
