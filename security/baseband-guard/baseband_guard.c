@@ -183,49 +183,43 @@ static void bbg_cred_clear_untrusted(const struct cred *cred)
 /* SELinux domain check (public API only)                                    */
 /* ------------------------------------------------------------------------- */
 
-#define BBG_SID_UNKNOWN		((u32)-1)
+#define BBG_DOMAIN_SU		"u:r:su:s0"
+#define BBG_DOMAIN_KSU		"u:r:ksu:s0"
+#define BBG_DOMAIN_MAGISK	"u:r:magisk:s0"
 
-static u32 bbg_su_sid = BBG_SID_UNKNOWN;
-static u32 bbg_ksu_sid = BBG_SID_UNKNOWN;
-static u32 bbg_magisk_sid = BBG_SID_UNKNOWN;
-
-static u32 bbg_lookup_secid(const char *ctx)
-{
-	u32 sid;
-
-	if (security_secctx_to_secid(ctx, strlen(ctx), &sid))
-		return BBG_SID_UNKNOWN;
-	return sid;
-}
+static const char * const bbg_untrusted_domains[] = {
+	BBG_DOMAIN_SU,
+	BBG_DOMAIN_KSU,
+	BBG_DOMAIN_MAGISK,
+};
 
 /*
- * Called from bprm_set_creds only (sleepable context). The policy may not be
- * loaded yet during early boot, so keep retrying until each domain resolves.
+ * Compare the SID's *context string* with the root-manager domains instead of
+ * caching numeric SIDs.  Numeric SIDs are not stable: when the policy is
+ * reloaded at runtime (KernelSU does this on every boot) the sidtab is rebuilt
+ * and every SID is renumbered, so a cached number ends up naming an unrelated
+ * - perfectly trusted - domain.  That made the guard block system_server's
+ * legitimate write of the FRP partition and boot-loop the device.
  */
-static void bbg_resolve_domains(void)
-{
-	if (READ_ONCE(bbg_su_sid) == BBG_SID_UNKNOWN)
-		WRITE_ONCE(bbg_su_sid, bbg_lookup_secid("u:r:su:s0"));
-	if (READ_ONCE(bbg_ksu_sid) == BBG_SID_UNKNOWN)
-		WRITE_ONCE(bbg_ksu_sid, bbg_lookup_secid("u:r:ksu:s0"));
-	if (READ_ONCE(bbg_magisk_sid) == BBG_SID_UNKNOWN)
-		WRITE_ONCE(bbg_magisk_sid, bbg_lookup_secid("u:r:magisk:s0"));
-}
-
 static bool bbg_sid_untrusted(u32 sid)
 {
-	u32 v;
+	char *ctx = NULL;
+	u32 len = 0;
+	bool untrusted = false;
+	int i;
 
-	v = READ_ONCE(bbg_su_sid);
-	if (v != BBG_SID_UNKNOWN && sid == v)
-		return true;
-	v = READ_ONCE(bbg_ksu_sid);
-	if (v != BBG_SID_UNKNOWN && sid == v)
-		return true;
-	v = READ_ONCE(bbg_magisk_sid);
-	if (v != BBG_SID_UNKNOWN && sid == v)
-		return true;
-	return false;
+	if (security_secid_to_secctx(sid, &ctx, &len))
+		return false;
+	if (ctx) {
+		for (i = 0; i < ARRAY_SIZE(bbg_untrusted_domains); i++) {
+			if (!strcmp(ctx, bbg_untrusted_domains[i])) {
+				untrusted = true;
+				break;
+			}
+		}
+		security_release_secctx(ctx, len);
+	}
+	return untrusted;
 }
 
 static u32 bbg_current_sid(void)
@@ -238,9 +232,9 @@ static u32 bbg_current_sid(void)
 
 static bool bbg_current_untrusted(void)
 {
-	if (bbg_sid_untrusted(bbg_current_sid()))
+	if (bbg_cred_is_untrusted(current_cred()))
 		return true;
-	return bbg_cred_is_untrusted(current_cred());
+	return bbg_sid_untrusted(bbg_current_sid());
 }
 
 /* ------------------------------------------------------------------------- */
@@ -412,16 +406,8 @@ static int bb_file_ioctl(struct file *file, unsigned int cmd,
 
 static int bb_bprm_set_creds(struct linux_binprm *bprm)
 {
-	u32 sid;
-
-	bbg_resolve_domains();
-
-	sid = bbg_current_sid();
-	if (bbg_sid_untrusted(sid)) {
+	if (bbg_current_untrusted())
 		bbg_cred_mark_untrusted(bprm->cred, GFP_ATOMIC);
-		pr_info("baseband_guard: pid %d marked untrusted (selinux sid %u)\n",
-			current->pid, sid);
-	}
 	return 0;
 }
 
